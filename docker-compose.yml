@@ -2,6 +2,7 @@ services:
   traefik:
     image: traefik:v3.7
     restart: unless-stopped
+    networks: [edge]
     command:
       - --providers.docker=true #watches docker and configures itself from labels on my containers
       - --providers.docker.exposedbydefault=false #only containers with traefik.enable=true get routed, help no databases get exposed
@@ -19,12 +20,31 @@ services:
   gateway:
     build: ./services/gateway
     restart: unless-stopped
+    networks: [edge, backend]
     labels:
       - traefik.enable=true
       - traefik.http.routers.api.rule=PathPrefix(`/api`)
       - traefik.http.middlewares.strip-api.stripprefix.prefixes=/api
       - traefik.http.routers.api.middlewares=strip-api
       - traefik.http.services.api.loadbalancer.server.port=8000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+  
+
+  ingestion:
+    build: ./services/ingestion
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 15s
